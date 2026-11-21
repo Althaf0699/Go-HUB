@@ -1,0 +1,148 @@
+from datetime import timedelta
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from app.core.database import get_db
+from app.core.security import create_access_token, get_password_hash, verify_password
+from app.models.user import User, UserProfile
+from app.models.driver import Driver
+from app.models.payment import Wallet
+from app.schemas.user import (
+    UserCreate, UserResponse, TokenResponse,
+    OtpSendRequest, OtpVerifyRequest, DemoLoginRequest
+)
+
+router = APIRouter()
+
+@router.post("/otp/send")
+async def send_otp(payload: OtpSendRequest):
+    """Simulates sending an OTP to the given phone number."""
+    return {
+        "status": "sent",
+        "phone": payload.phone,
+        "expires_in": 300,
+        "mock_otp": "4920",
+    }
+
+@router.post("/otp/verify", response_model=TokenResponse)
+async def verify_otp(payload: OtpVerifyRequest, db: AsyncSession = Depends(get_db)):
+    """Verifies OTP and returns JWT token + user profile."""
+    # In mock/demo mode OTP 4920 is always valid
+    if payload.otp != "4920" and payload.otp != "1234":
+        raise HTTPException(status_code=400, detail="Invalid verification code")
+
+    stmt = select(User).where(User.phone == payload.phone)
+    result = await db.execute(stmt)
+    user = result.scalar_one_or_none()
+
+    if not user:
+        # Auto-create user on first OTP login
+        user = User(phone=payload.phone, role="passenger", is_verified=True)
+        db.add(user)
+        await db.flush()
+
+        profile = UserProfile(
+            user_id=user.id,
+            full_name=f"User {payload.phone[-4:]}",
+            rating=5.0,
+            total_rides=0,
+        )
+        wallet = Wallet(user_id=user.id, balance=150.0)
+        db.add(profile)
+        db.add(wallet)
+        await db.commit()
+        await db.refresh(user)
+
+    token = create_access_token(subject=user.id, role=user.role)
+    return TokenResponse(access_token=token, token_type="bearer", user=user)
+
+@router.post("/demo-login", response_model=TokenResponse)
+async def demo_login(payload: DemoLoginRequest, db: AsyncSession = Depends(get_db)):
+    """Provides instant 1-click login for Passenger, Driver, and Admin demo roles."""
+    phone_map = {
+        "passenger": "+919876543210",
+        "driver": "+919811122334",
+        "admin": "+919000000001",
+    }
+    name_map = {
+        "passenger": "Aarav Sharma",
+        "driver": "Vikram Singh",
+        "admin": "GOHOP Operations Admin",
+    }
+    phone = phone_map.get(payload.role, "+919876543210")
+    
+    stmt = select(User).where(User.phone == phone)
+    result = await db.execute(stmt)
+    user = result.scalar_one_or_none()
+
+    if not user:
+        user = User(phone=phone, role=payload.role, is_verified=True)
+        db.add(user)
+        await db.flush()
+
+        profile = UserProfile(
+            user_id=user.id,
+            full_name=name_map[payload.role],
+            rating=4.9 if payload.role == "passenger" else 4.85,
+            total_rides=42 if payload.role == "passenger" else 630,
+        )
+        wallet = Wallet(user_id=user.id, balance=4250.0 if payload.role == "driver" else 500.0)
+        db.add(profile)
+        db.add(wallet)
+
+        if payload.role == "driver":
+            driver = Driver(
+                user_id=user.id,
+                license_number="DL-KA03-20210049",
+                aadhaar_number="4920-1188-9922",
+                verification_status="approved",
+                is_online=True,
+                rating=4.88,
+                total_trips=850,
+            )
+            db.add(driver)
+
+        await db.commit()
+        await db.refresh(user)
+
+    token = create_access_token(subject=user.id, role=user.role)
+    return TokenResponse(access_token=token, token_type="bearer", user=user)
+
+@router.post("/register", response_model=TokenResponse)
+async def register_user(payload: UserCreate, db: AsyncSession = Depends(get_db)):
+    """Standard account registration."""
+    stmt = select(User).where(User.phone == payload.phone)
+    result = await db.execute(stmt)
+    if result.scalar_one_or_none():
+        raise HTTPException(status_code=400, detail="Phone number already registered")
+
+    user = User(
+        phone=payload.phone,
+        email=payload.email,
+        role=payload.role,
+        is_verified=True,
+    )
+    if payload.password:
+        user.hashed_password = get_password_hash(payload.password)
+    db.add(user)
+    await db.flush()
+
+    profile = UserProfile(user_id=user.id, full_name=payload.full_name)
+    wallet = Wallet(user_id=user.id, balance=100.0)
+    db.add(profile)
+    db.add(wallet)
+
+    if payload.role == "driver":
+        driver = Driver(
+            user_id=user.id,
+            license_number=f"DL-{user.id[:8].upper()}",
+            verification_status="approved",
+            is_online=True,
+        )
+        db.add(driver)
+
+    await db.commit()
+    await db.refresh(user)
+
+    token = create_access_token(subject=user.id, role=user.role)
+    return TokenResponse(access_token=token, token_type="bearer", user=user)

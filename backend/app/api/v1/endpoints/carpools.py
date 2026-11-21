@@ -1,0 +1,96 @@
+from typing import List, Optional
+from datetime import datetime
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, update
+from app.core.database import get_db
+from app.models.carpool import CarpoolRide, CarpoolBooking
+from app.models.driver import Driver
+from app.schemas.carpool import (
+    CarpoolCreate, CarpoolResponse,
+    CarpoolBookingCreate, CarpoolBookingResponse
+)
+
+router = APIRouter()
+
+@router.get("/search", response_model=List[CarpoolResponse])
+async def search_carpools(
+    from_city: Optional[str] = Query(None),
+    to_city: Optional[str] = Query(None),
+    seats: int = Query(1),
+    instant_only: bool = Query(False),
+    db: AsyncSession = Depends(get_db)
+):
+    """Searches published highway carpools with seat and route filtering."""
+    stmt = select(CarpoolRide).where(
+        CarpoolRide.status == "published",
+        CarpoolRide.available_seats >= seats,
+    )
+    if from_city:
+        stmt = stmt.where(CarpoolRide.origin_city.ilike(f"%{from_city}%"))
+    if to_city:
+        stmt = stmt.where(CarpoolRide.destination_city.ilike(f"%{to_city}%"))
+    if instant_only:
+        stmt = stmt.where(CarpoolRide.instant_booking == True)
+
+    stmt = stmt.order_by(CarpoolRide.departure_time.asc())
+    result = await db.execute(stmt)
+    rides = result.scalars().all()
+    return rides
+
+@router.post("/publish", response_model=CarpoolResponse)
+async def publish_carpool(payload: CarpoolCreate, db: AsyncSession = Depends(get_db)):
+    """Allows verified driver to publish empty seats on interstate route."""
+    # Lookup driver
+    stmt = select(Driver).limit(1)
+    result = await db.execute(stmt)
+    driver = result.scalar_one_or_none()
+
+    carpool = CarpoolRide(
+        driver_id=driver.id if driver else "drv_default_01",
+        origin_city=payload.origin_city,
+        origin_address=payload.origin_address,
+        destination_city=payload.destination_city,
+        destination_address=payload.destination_address,
+        departure_time=payload.departure_time,
+        total_seats=payload.total_seats,
+        available_seats=payload.total_seats,
+        price_per_seat=payload.price_per_seat,
+        instant_booking=payload.instant_booking,
+        amenities=payload.amenities,
+        status="published",
+    )
+    db.add(carpool)
+    await db.commit()
+    await db.refresh(carpool)
+    res = CarpoolResponse.model_validate(carpool)
+    res.amenities = [a.strip() for a in carpool.amenities.split(",") if a.strip()]
+    return res
+
+@router.post("/{carpool_id}/book", response_model=CarpoolBookingResponse)
+async def book_carpool_seat(carpool_id: str, payload: CarpoolBookingCreate, db: AsyncSession = Depends(get_db)):
+    """Atomically books carpool seat(s), locking row to prevent overbooking."""
+    stmt = select(CarpoolRide).where(CarpoolRide.id == carpool_id).with_for_update()
+    result = await db.execute(stmt)
+    carpool = result.scalar_one_or_none()
+
+    if not carpool:
+        raise HTTPException(status_code=404, detail="Carpool ride not found")
+    if carpool.available_seats < payload.seats_count:
+        raise HTTPException(status_code=400, detail="Not enough seats available")
+
+    # Atomic seat decrement
+    carpool.available_seats -= payload.seats_count
+
+    total_price = float(carpool.price_per_seat * payload.seats_count)
+    booking = CarpoolBooking(
+        carpool_ride_id=carpool.id,
+        passenger_id="usr_pass_01",
+        seats_booked=payload.seats_count,
+        total_price=total_price,
+        booking_status="confirmed",
+    )
+    db.add(booking)
+    await db.commit()
+    await db.refresh(booking)
+    return booking

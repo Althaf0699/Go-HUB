@@ -1,0 +1,97 @@
+# GOHOP — Unified Mobility & Intercity Carpooling Platform
+
+GOHOP is an all-in-one mobility platform combining **Rapido-style city on-demand rides** (Bike, Auto, Cab) with **BlaBlaCar-style interstate carpooling**, backed by a modern React frontend and a Python FastAPI backend.
+
+---
+
+## Current Status: Phase 1 Completed (Architecture & Integration Mapping)
+
+The project frontend is fully initialized and verified, and the comprehensive frontend-to-backend integration mapping has been formulated in `docs/INTEGRATION_PLAN.md`.
+
+---
+
+## Technology Stack
+
+### Frontend (Production-Ready)
+- **Framework:** React 18 with TypeScript & Vite
+- **Styling & UI:** Tailwind CSS, `shadcn/ui` design system, Lucide React icons
+- **State Management:** Zustand
+- **Routing:** React Router v6 (Public, Passenger, Driver, Admin, and Auth layouts)
+- **Data Visualization & Animations:** Recharts, Framer Motion
+
+### Backend (Under Construction — Phase 2+)
+- **API Framework:** Python 3 FastAPI
+- **Database & ORM:** PostgreSQL, SQLAlchemy 2.0 (async/sync), Alembic
+- **Validation:** Pydantic v2
+- **Security:** JWT authentication (Access & Refresh tokens), passlib/pwdlib bcrypt hashing
+- **Real-Time:** WebSockets (Live driver location radar, ride status updates, in-app messaging)
+- **Caching & Brokers:** Redis
+
+---
+
+## System Architecture
+
+```
+Quick-Book/ (GOHOP Root)
+├── backend/                        # FastAPI Python Backend
+│   ├── app/
+│   │   ├── api/v1/endpoints/       # Modular API route controllers
+│   │   ├── core/                   # Config, security, DB connections
+│   │   ├── models/                 # SQLAlchemy 2.0 ORM models
+│   │   ├── schemas/                # Pydantic validation schemas
+│   │   ├── services/               # Fare engine, seat reservation, ride matching
+│   │   ├── websocket/              # ConnectionManager for real-time radar & chat
+│   │   └── main.py                 # FastAPI application root
+│   ├── alembic/                    # DB Migrations
+│   ├── tests/                      # Pytest suite
+│   ├── requirements.txt
+│   └── Dockerfile
+├── docs/
+│   └── INTEGRATION_PLAN.md         # Detailed endpoint, payload, & DB mapping
+├── src/                            # Existing React Frontend
+│   ├── components/                 # Reusable UI & common components
+│   ├── layouts/                    # Public, Passenger, Driver, Admin, Auth shells
+│   ├── pages/                      # All screens & workflows
+│   ├── services/                   # Mock data & API service layer
+│   ├── stores/                     # Zustand state management
+│   ├── types/                      # Domain TypeScript interfaces
+│   └── utils/                      # Formatting & styling utilities
+├── package.json
+├── vite.config.ts
+└── README.md
+```
+
+---
+
+## Frontend Running & Verification
+
+```bash
+# Start frontend dev server
+npm run dev
+
+# Run production build & verify
+npm run build
+npm run preview
+```
+- Dev Server: `http://localhost:3000/`
+- Build Status: Zero errors (TypeScript strict check passing).
+
+---
+
+## Phased Execution Roadmap
+
+- [x] **Phase 1:** Frontend inspection, workflow analysis, and integration blueprint.
+- [ ] **Phase 2:** FastAPI backend project scaffolding and dependencies setup.
+- [ ] **Phase 3:** PostgreSQL & SQLAlchemy 2.0 database engine configuration.
+- [ ] **Phase 4:** Declarative database models and Alembic migrations.
+- [ ] **Phase 5:** JWT Authentication & Role-Based Access Control (Passenger, Driver, Admin).
+- [ ] **Phase 6:** Passenger profile, saved locations, and fare estimation APIs.
+- [ ] **Phase 7:** Driver onboarding, vehicle registration, and radar duty toggle APIs.
+- [ ] **Phase 8:** Transaction-safe urban ride booking & driver assignment matching.
+- [ ] **Phase 9:** Highway carpool publishing & atomic seat reservation.
+- [ ] **Phase 10:** Admin operations, KYC verification, and telemetry APIs.
+- [ ] **Phase 11:** Wallet ledger, transaction audit, and instant UPI payouts.
+- [ ] **Phase 12:** WebSockets for live driver location radar and in-app chat.
+- [ ] **Phase 13:** React frontend integration via Axios & React Query.
+- [ ] **Phase 14:** End-to-end multi-role system tests.
+- [ ] **Phase 15:** Docker Compose, environment setup, and deployment guides.

@@ -6,6 +6,7 @@ type BadgeVariant = 'yellow' | 'success' | 'navy' | 'outline' | 'destructive' | 
 
 interface BadgeProps {
   children: React.ReactNode;
+  
   variant?: BadgeVariant;
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;

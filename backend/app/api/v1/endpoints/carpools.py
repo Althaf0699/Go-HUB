@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 from app.core.database import get_db
+from app.core.security import get_current_user_dep
 from app.models.carpool import CarpoolRide, CarpoolBooking
 from app.models.driver import Driver
 from app.schemas.carpool import (
@@ -12,6 +13,7 @@ from app.schemas.carpool import (
 )
 
 router = APIRouter()
+current_user_dep = get_current_user_dep()
 
 @router.get("/search", response_model=List[CarpoolResponse])
 async def search_carpools(
@@ -39,10 +41,9 @@ async def search_carpools(
     return rides
 
 @router.post("/publish", response_model=CarpoolResponse)
-async def publish_carpool(payload: CarpoolCreate, db: AsyncSession = Depends(get_db)):
+async def publish_carpool(payload: CarpoolCreate, db: AsyncSession = Depends(get_db), current_user: dict = Depends(current_user_dep)):
     """Allows verified driver to publish empty seats on interstate route."""
-    # Lookup driver
-    stmt = select(Driver).limit(1)
+    stmt = select(Driver).where(Driver.user_id == current_user["user_id"])
     result = await db.execute(stmt)
     driver = result.scalar_one_or_none()
 
@@ -68,7 +69,7 @@ async def publish_carpool(payload: CarpoolCreate, db: AsyncSession = Depends(get
     return res
 
 @router.post("/{carpool_id}/book", response_model=CarpoolBookingResponse)
-async def book_carpool_seat(carpool_id: str, payload: CarpoolBookingCreate, db: AsyncSession = Depends(get_db)):
+async def book_carpool_seat(carpool_id: str, payload: CarpoolBookingCreate, db: AsyncSession = Depends(get_db), current_user: dict = Depends(current_user_dep)):
     """Atomically books carpool seat(s), locking row to prevent overbooking."""
     stmt = select(CarpoolRide).where(CarpoolRide.id == carpool_id).with_for_update()
     result = await db.execute(stmt)
@@ -79,13 +80,12 @@ async def book_carpool_seat(carpool_id: str, payload: CarpoolBookingCreate, db: 
     if carpool.available_seats < payload.seats_count:
         raise HTTPException(status_code=400, detail="Not enough seats available")
 
-    # Atomic seat decrement
     carpool.available_seats -= payload.seats_count
 
     total_price = float(carpool.price_per_seat * payload.seats_count)
     booking = CarpoolBooking(
         carpool_ride_id=carpool.id,
-        passenger_id="usr_pass_01",
+        passenger_id=current_user["user_id"],
         seats_booked=payload.seats_count,
         total_price=total_price,
         booking_status="confirmed",

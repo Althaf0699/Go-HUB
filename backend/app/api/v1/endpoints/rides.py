@@ -1,9 +1,9 @@
-import random
-from typing import List
+from typing import List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from app.core.database import get_db
+from app.core.security import get_current_user_dep
 from app.models.ride import Ride, RideStatusHistory
 from app.models.driver import Driver
 from app.schemas.ride import (
@@ -14,6 +14,7 @@ from app.services.fare_calculator import calculate_tier_estimates, calculate_hav
 from app.websocket.connection_manager import manager
 
 router = APIRouter()
+current_user_dep = get_current_user_dep()
 
 @router.post("/estimate-fare", response_model=List[VehicleTierEstimate])
 async def estimate_fare(payload: FareEstimateRequest):
@@ -24,8 +25,9 @@ async def estimate_fare(payload: FareEstimateRequest):
     )
 
 @router.post("/request", response_model=RideResponse)
-async def create_ride_request(payload: CreateRideRequest, db: AsyncSession = Depends(get_db)):
+async def create_ride_request(payload: CreateRideRequest, db: AsyncSession = Depends(get_db), current_user: dict = Depends(current_user_dep)):
     """Creates a new on-demand urban ride request and starts pilot dispatch."""
+    import random
     straight_dist = calculate_haversine_distance(
         payload.pickup_lat, payload.pickup_lng,
         payload.dropoff_lat, payload.dropoff_lng
@@ -39,14 +41,13 @@ async def create_ride_request(payload: CreateRideRequest, db: AsyncSession = Dep
     ride_code = f"GH-{random.randint(10000, 99999)}"
     otp = str(random.randint(1000, 9999))
 
-    # Auto-assign an online driver for seamless demo
     stmt = select(Driver).where(Driver.is_online == True).limit(1)
     result = await db.execute(stmt)
     driver = result.scalar_one_or_none()
 
     ride = Ride(
         ride_code=ride_code,
-        passenger_id="usr_pass_01",
+        passenger_id=current_user["user_id"],
         driver_id=driver.id if driver else None,
         vehicle_type=payload.vehicle_type,
         status="accepted" if driver else "searching",
@@ -66,7 +67,6 @@ async def create_ride_request(payload: CreateRideRequest, db: AsyncSession = Dep
     await db.commit()
     await db.refresh(ride)
 
-    # Notify driver radar if driver exists
     if driver:
         await manager.notify_driver_new_request(driver.id, {
             "type": "new_ride_request",

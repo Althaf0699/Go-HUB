@@ -1,7 +1,11 @@
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Union
-from jose import jwt
+from jose import jwt, JWTError
 from passlib.context import CryptContext
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 from app.core.config import settings
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -43,3 +47,35 @@ def create_refresh_token(subject: Union[str, Any], expires_delta: Optional[timed
 
 def decode_token(token: str) -> dict:
     return jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+
+bearer_scheme = HTTPBearer(auto_error=False)
+
+async def get_current_user(credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme), db: AsyncSession = None):
+    """Decodes JWT and returns the user_id and role. Import db via endpoint dependency."""
+    if not credentials:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+    try:
+        payload = decode_token(credentials.credentials)
+        user_id: str = payload.get("sub")
+        role: str = payload.get("role", "passenger")
+        if not user_id:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+        return {"user_id": user_id, "role": role}
+    except JWTError:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+
+def get_current_user_dep():
+    """Returns a FastAPI dependency that extracts user_id + role from JWT Bearer token."""
+    async def _dep(credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme)):
+        if not credentials:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+        try:
+            payload = decode_token(credentials.credentials)
+            user_id: str = payload.get("sub")
+            role: str = payload.get("role", "passenger")
+            if not user_id:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
+            return {"user_id": user_id, "role": role}
+        except JWTError:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+    return _dep

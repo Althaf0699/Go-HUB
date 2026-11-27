@@ -15,6 +15,11 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "http://localhost:19000",
+        "http://localhost:19006",
+        "http://10.0.2.2:8000",
+        "exp://localhost:19000",
+        "*",
     ]
 
     # JWT Security
@@ -37,6 +42,11 @@ class Settings(BaseSettings):
     # Services
     PAYMENT_PROVIDER: str = "mock"
     ENABLE_MOCK_LOCATION_BROADCAST: bool = True
+
+    # SMS Gateway (MSG91)
+    MSG91_AUTH_KEY: str = ""
+    MSG91_TEMPLATE_ID: str = ""
+    MSG91_SENDER_ID: str = "GOHOP"
 
     model_config = SettingsConfigDict(
         env_file=".env",

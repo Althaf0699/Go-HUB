@@ -1,3 +1,4 @@
+import random
 from datetime import timedelta
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,25 +12,40 @@ from app.schemas.user import (
     UserCreate, UserResponse, TokenResponse,
     OtpSendRequest, OtpVerifyRequest, DemoLoginRequest
 )
+from app.services.sms import send_otp_sms
 
 router = APIRouter()
 
+# In-memory OTP store: { phone: otp_code }
+# In production replace with Redis with TTL
+_otp_store: dict[str, str] = {}
+
 @router.post("/otp/send")
 async def send_otp(payload: OtpSendRequest):
-    """Simulates sending an OTP to the given phone number."""
-    return {
+    """Generates a real random 4-digit OTP. Sends via SMS if MSG91 is configured, else returns in response for dev."""
+    otp = str(random.randint(1000, 9999))
+    _otp_store[payload.phone] = otp
+
+    sms_sent = await send_otp_sms(payload.phone, otp)
+
+    response = {
         "status": "sent",
         "phone": payload.phone,
         "expires_in": 300,
-        "mock_otp": "4920",
     }
+
+    if not sms_sent:
+        # Dev mode: expose OTP in response since no SMS gateway is configured
+        response["otp"] = otp
+
+    return response
 
 @router.post("/otp/verify", response_model=TokenResponse)
 async def verify_otp(payload: OtpVerifyRequest, db: AsyncSession = Depends(get_db)):
-    """Verifies OTP and returns JWT token + user profile."""
-    # In mock/demo mode OTP 4920 is always valid
-    if payload.otp != "4920" and payload.otp != "1234":
-        raise HTTPException(status_code=400, detail="Invalid verification code")
+    """Verifies OTP against server-side store and returns JWT token."""
+    stored_otp = _otp_store.get(payload.phone)
+    if not stored_otp or payload.otp != stored_otp:
+        raise HTTPException(status_code=400, detail="Invalid or expired OTP")
 
     stmt = select(User).where(User.phone == payload.phone)
     result = await db.execute(stmt)
@@ -54,6 +70,7 @@ async def verify_otp(payload: OtpVerifyRequest, db: AsyncSession = Depends(get_d
         await db.refresh(user)
 
     token = create_access_token(subject=user.id, role=user.role)
+    _otp_store.pop(payload.phone, None)  # Consume OTP after successful verify
     return TokenResponse(access_token=token, token_type="bearer", user=user)
 
 @router.post("/demo-login", response_model=TokenResponse)
